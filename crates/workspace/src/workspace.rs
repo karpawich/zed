@@ -6470,6 +6470,15 @@ impl Workspace {
         if window.is_window_active() {
             self.update_active_view_for_followers(window, cx);
 
+            // Recovery path for filesystem watchers that may have dropped
+            // events while the window was inactive (sleep/wake on macOS,
+            // network filesystems, etc.). Coalesces with any in-flight scan.
+            self.project
+                .read(cx)
+                .git_store()
+                .clone()
+                .update(cx, |git_store, cx| git_store.refresh_all_repositories(cx));
+
             if let Some(database_id) = self.database_id {
                 let db = WorkspaceDb::global(cx);
                 cx.background_spawn(async move { db.update_timestamp(database_id).await })

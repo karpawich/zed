@@ -187,6 +187,7 @@ enum GitStoreState {
         project_environment: Entity<ProjectEnvironment>,
         fs: Arc<dyn Fs>,
         _fs_watches: Box<[Task<()>]>,
+        _refresh_poll: Task<()>,
     },
     Remote {
         upstream_client: AnyProtoClient,
@@ -556,6 +557,29 @@ impl GitStore {
             .into_boxed_slice()
         };
 
+        let _refresh_poll = cx.spawn(async move |this, cx| {
+            // Defense-in-depth fallback for filesystem watchers that drop
+            // events. Disabled by default; opt-in via `git.refresh_interval_ms`.
+            // Re-reads the setting each iteration so the cadence updates live.
+            loop {
+                let interval =
+                    cx.update(|cx| ProjectSettings::get_global(cx).git.refresh_interval);
+                let Some(interval) = interval else {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(5))
+                        .await;
+                    continue;
+                };
+                cx.background_executor().timer(interval).await;
+                if this
+                    .update(cx, |this, cx| this.refresh_all_repositories(cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+
         Self::new(
             worktree_store.clone(),
             buffer_store,
@@ -564,6 +588,7 @@ impl GitStore {
                 downstream: None,
                 project_environment: environment,
                 _fs_watches,
+                _refresh_poll,
                 fs,
             },
             cx,
@@ -1900,6 +1925,24 @@ impl GitStore {
 
     pub fn repositories(&self) -> &HashMap<RepositoryId, Entity<Repository>> {
         &self.repositories
+    }
+
+    /// Re-reads HEAD, branches, status, stash, and merge state for every
+    /// local repository tracked by this store. This is a recovery path for
+    /// when the underlying filesystem watcher has dropped events — for
+    /// example after sleep/wake on macOS, or on network filesystems where
+    /// inotify is unreliable. Remote repositories are skipped because the
+    /// authoritative state lives on the server side.
+    pub fn refresh_all_repositories(&mut self, cx: &mut Context<Self>) {
+        let GitStoreState::Local { downstream, .. } = &self.state else {
+            return;
+        };
+        let updates_tx = downstream
+            .as_ref()
+            .map(|downstream| downstream.updates_tx.clone());
+        for repo in self.repositories.values() {
+            repo.update(cx, |repo, cx| repo.schedule_scan(updates_tx.clone(), cx));
+        }
     }
 
     /// Returns the original (main) repository working directory for the given worktree.

@@ -521,6 +521,16 @@ pub struct GitSettings {
     ///
     /// Default: ../worktrees
     pub worktree_directory: Option<String>,
+    /// How often, in milliseconds, to poll on-disk git state as a fallback
+    /// when the filesystem watcher has dropped events. Zed already reacts
+    /// to file events and refreshes when the window becomes active, so
+    /// this is a defense-in-depth knob — most users will not need it.
+    /// Useful on network filesystems (NFS, SSHFS) where inotify is
+    /// unreliable, or with tools that rewrite refs atomically (`jj`).
+    /// Values below 1000ms are clamped to 1000ms.
+    ///
+    /// Default: null (disabled)
+    pub refresh_interval_ms: Option<u64>,
 }
 
 #[with_fallible_options]

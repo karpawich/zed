@@ -462,6 +462,9 @@ pub struct GitSettings {
     ///
     /// Default: ../worktrees
     pub worktree_directory: String,
+    /// How often to poll on-disk git state as a fallback for missed
+    /// filesystem watcher events. `None` disables polling.
+    pub refresh_interval: Option<Duration>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -655,6 +658,9 @@ impl Settings for ProjectSettings {
                 .worktree_directory
                 .clone()
                 .unwrap_or_else(|| DEFAULT_WORKTREE_DIRECTORY.to_string()),
+            refresh_interval: git
+                .refresh_interval_ms
+                .map(|ms| Duration::from_millis(ms.max(1000))),
         };
         Self {
             context_servers: project
